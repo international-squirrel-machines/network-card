@@ -1,0 +1,74 @@
+name: Network-card validation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'network-card/**'
+      - '.github/**'
+  pull_request:
+    paths:
+      - 'network-card/**'
+      - '.github/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cross-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: raspberrypi/pico-sdk
+          ref: a1438dff1d38bd9c65dbd693f0e5db4b9ae91779
+          path: .pico-sdk
+          submodules: recursive
+          persist-credentials: false
+      - name: Install ARM toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib ninja-build
+          arm-none-eabi-gcc --version
+      - name: Build and verify UF2
+        env:
+          PICO_SDK_PATH: ${{ github.workspace }}/.pico-sdk
+          SOURCE: network-card/firmware
+          TARGET: ism_network_card
+        run: |
+          git rev-parse HEAD
+          cmake -S "$SOURCE" -B build -G Ninja -DPICO_BOARD=pico
+          cmake --build build --target "$TARGET"
+          test -s "build/$TARGET.uf2"
+          file "build/$TARGET.uf2"
+          sha256sum "build/$TARGET.uf2"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ism_network_card
+          path: build/ism_network_card.uf2
+          if-no-files-found: error
+
+  source-inputs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: international-squirrel-machines/common
+          ref: c09acb1486e86010893a5bd4de3c2aac1ee1a7aa
+          path: .deps/common
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: international-squirrel-machines/scripts
+          ref: b306162738b3a72ff9fc6a0c042bec448aa033f3
+          path: .deps/scripts
+          persist-credentials: false
+      - name: Verify pinned network-card source inputs
+        run: python3 -B .github/check_source_inputs.py .deps/common .deps/scripts
