@@ -114,6 +114,16 @@ jobs:
                 (cd "/parity/$side" && /usr/bin/python3 scripts/build_network_card.py) > "/parity/$side/cad.log" 2>&1 || cad=$?
                 printf "%s\n" "$cad" > "/parity/$side/status.txt"
                 cat "/parity/$side/cad.log"
+                if [ "$cad" -eq 0 ]; then
+                  project="/parity/$side/network-card/kicad"
+                  canonical="/parity/$side/canonical"
+                  mkdir -p "$canonical/fab"
+                  cp "$project/ism-network-card.kicad_pro" "$canonical/"
+                  python3 -B .github/compare_device_outputs.py --canonicalize-board \
+                    "$project/ism-network-card.kicad_pcb" "$canonical/ism-network-card.kicad_pcb"
+                  /usr/bin/python3 -B -c "import runpy,sys; from pathlib import Path; export = runpy.run_path(sys.argv[1])[\"export_fab\"]; target = Path(sys.argv[2]); export.__globals__[\"FAB\"] = target / \"fab\"; export(target / \"ism-network-card.kicad_pcb\")" \
+                    "/parity/$side/scripts/build_network_card.py" "$canonical"
+                fi
               done
               python3 -B .github/compare_device_outputs.py /parity
             '
@@ -127,7 +137,9 @@ jobs:
             ${{ runner.temp }}/network-card-parity/*/status.txt
             ${{ runner.temp }}/network-card-parity/*/network-card/kicad/*.kicad*
             ${{ runner.temp }}/network-card-parity/*/network-card/kicad/*.rpt
+            ${{ runner.temp }}/network-card-parity/*/network-card/kicad/*-lib-table
             ${{ runner.temp }}/network-card-parity/*/network-card/fab/*
+            ${{ runner.temp }}/network-card-parity/*/canonical/fab/*.zip
           if-no-files-found: warn
 
   mechanical:

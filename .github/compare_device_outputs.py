@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import re
 import sys
+from uuid import NAMESPACE_URL, uuid5
 from zipfile import ZipFile
 
 FILES = (
@@ -22,26 +23,49 @@ FILES = (
     "shell/slot_bracket.step",
 )
 UUID = re.compile(rb"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b")
+BOARD_OBJECT = re.compile(rb"\t\((?:footprint|gr_\w+|segment|arc|via|zone)\b")
+
+
+def canonical_board(data):
+    body = data.removesuffix(b")\n")
+    if body == data:
+        raise ValueError("unexpected KiCad board ending")
+    blocks = re.split(rb"\n(?=\t\()", body)
+    objects = [block for block in blocks if BOARD_OBJECT.match(block)]
+    ordered = iter(sorted(objects, key=lambda block: UUID.sub(b"", block)))
+    body = b"\n".join(next(ordered) if BOARD_OBJECT.match(block) else block for block in blocks)
+    ids = {}
+    return UUID.sub(lambda match: ids.setdefault(
+        match.group(), str(uuid5(NAMESPACE_URL, f"ism-pcb-{len(ids)}")).encode()
+    ), body) + b")\n"
+
+
+def fabrication(file, root):
+    with ZipFile(file) as archive:
+        entries = {}
+        for name in archive.namelist():
+            if name in entries:
+                raise ValueError(f"duplicate archive member {name}")
+            data = archive.read(name)
+            if name.endswith(".gbrjob"):
+                job = json.loads(data)
+                job.get("Header", {}).pop("CreationDate", None)
+                data = json.dumps(job, sort_keys=True).encode()
+            else:
+                data = b"\n".join(line for line in data.splitlines()
+                                   if b"TF.CreationDate" not in line
+                                   and not line.startswith((b";Date:", b"G04 Created by KiCad ", b"; DRILL file ")))
+            entries[name] = data
+    if sum(data.rstrip().endswith(b"M02*") for data in entries.values()) != 11:
+        raise ValueError(f"missing or invalid Gerber layers in {file.relative_to(root)}")
+    if not any(name.endswith(".drl") and data.startswith(b"M48") for name, data in entries.items()):
+        raise ValueError(f"missing or invalid drill output in {file.relative_to(root)}")
+    return entries
 
 
 def normalized(file, root):
     if file.suffix == ".zip":
-        with ZipFile(file) as archive:
-            entries = {}
-            for name in archive.namelist():
-                if name in entries:
-                    raise ValueError(f"duplicate archive member {name}")
-                data = archive.read(name)
-                if name.endswith(".gbrjob"):
-                    job = json.loads(data)
-                    job.get("Header", {}).pop("CreationDate", None)
-                    data = json.dumps(job, sort_keys=True).encode()
-                else:
-                    data = b"\n".join(line for line in data.splitlines()
-                                       if b"TF.CreationDate" not in line
-                                       and not line.startswith(b";Date:"))
-                entries[name] = data
-            return entries
+        return fabrication(file, root)
     data = file.read_bytes()
     if file.suffix == ".stl":
         # OpenSCAD can enumerate the same ASCII STL facets in different orders.
@@ -54,7 +78,12 @@ def normalized(file, root):
                 return lines[0], lines[-1], sorted(facets)
         return data
     data = data.replace(b"\r\n", b"\n").replace(str(root).encode(), b"<device-root>")
-    if file.suffix in (".kicad_sch", ".kicad_pcb"):
+    if file.suffix == ".kicad_pcb":
+        return canonical_board(data)
+    if file.suffix == ".rpt":
+        data = re.sub(rb"(?m)^ERC report \([^\n]+\)$", b"ERC report", data)
+        data = re.sub(rb"(?m)^\*\* Created on [^\n]+ \*\*$", b"", data)
+    if file.suffix == ".kicad_sch":
         # Preserve relationships between repeated identifiers while ignoring UUID randomness.
         ids = {}
         data = UUID.sub(lambda m: ids.setdefault(
@@ -78,6 +107,14 @@ def main(root, mechanical_only=False):
         if not left.is_file() or not right.is_file():
             print(f"Missing output: {name} (original={left.is_file()}, device={right.is_file()})")
             success = False
+        elif left.suffix == ".zip":
+            for file, stage in ((left, old), (right, new)):
+                fabrication(file, stage)
+            if normalized(old / "canonical/fab" / left.name, old) == normalized(new / "canonical/fab" / right.name, new):
+                print(f"Equivalent after deterministic plotting: {name}")
+            else:
+                print(f"Output differs: {name}")
+                success = False
         elif normalized(left, old) != normalized(right, new):
             print(f"Output differs: {name}")
             success = False
@@ -87,4 +124,8 @@ def main(root, mechanical_only=False):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(Path(sys.argv[1]).resolve(), "--mechanical" in sys.argv[2:]))
+    if sys.argv[1] == "--canonicalize-board":
+        source, destination = map(Path, sys.argv[2:])
+        destination.write_bytes(canonical_board(source.read_bytes()))
+    else:
+        raise SystemExit(main(Path(sys.argv[1]).resolve(), "--mechanical" in sys.argv[2:]))
