@@ -1,10 +1,9 @@
 /*
- * ISM Network Card firmware — SPI master bring-up for W5500 + EXP slave pins.
+ * ISM Network Card firmware — GPIO SPI bring-up for W5500.
  * Module pad N → GP(N-2) for pads 2..13 (ISM convention).
  */
 #include "pico/stdlib.h"
 #include "hardware/gpio.h"
-#include "hardware/spi.h"
 #include "tusb.h"
 
 #define PIN_EXP_SCK   0
@@ -19,6 +18,11 @@
 #define PIN_ETH_RST   11 /* pad 13 */
 #define PIN_LED       17 /* pad 19 */
 
+#define W5500_PHYCFGR 0x002e
+#define W5500_VERSIONR 0x0039
+#define W5500_VERSION 0x04
+#define W5500_PHY_LINK 0x01
+
 void tud_hid_report_complete_cb(uint8_t i, uint8_t const *r, uint16_t n) {
   (void)i; (void)r; (void)n;
 }
@@ -29,6 +33,35 @@ void tud_hid_set_report_cb(uint8_t i, uint8_t id, hid_report_type_t t, uint8_t c
   (void)i; (void)id; (void)t; (void)b; (void)n;
 }
 
+static void output_init(uint pin, bool level) {
+  gpio_init(pin);
+  gpio_put(pin, level);
+  gpio_set_dir(pin, GPIO_OUT);
+}
+
+static uint8_t spi_transfer(uint8_t tx) {
+  uint8_t rx = 0;
+  for (uint8_t mask = 0x80; mask != 0; mask >>= 1) {
+    gpio_put(PIN_ETH_MOSI, (tx & mask) != 0);
+    busy_wait_us_32(1);
+    gpio_put(PIN_ETH_SCLK, 1);
+    busy_wait_us_32(1);
+    rx = (uint8_t)((rx << 1) | gpio_get(PIN_ETH_MISO));
+    gpio_put(PIN_ETH_SCLK, 0);
+  }
+  return rx;
+}
+
+static uint8_t w5500_read_common(uint16_t address) {
+  gpio_put(PIN_ETH_CS, 0);
+  spi_transfer((uint8_t)(address >> 8));
+  spi_transfer((uint8_t)address);
+  spi_transfer(0x00);  /* Common register block, read, variable length. */
+  uint8_t value = spi_transfer(0x00);
+  gpio_put(PIN_ETH_CS, 1);
+  return value;
+}
+
 static void w5500_reset(void) {
   gpio_put(PIN_ETH_RST, 0);
   sleep_ms(2);
@@ -37,32 +70,40 @@ static void w5500_reset(void) {
 }
 
 int main(void) {
-  gpio_init(PIN_LED); gpio_set_dir(PIN_LED, GPIO_OUT); gpio_put(PIN_LED, 0);
+  output_init(PIN_LED, false);
 
-  gpio_init(PIN_EXP_CS); gpio_set_dir(PIN_EXP_CS, GPIO_IN); gpio_pull_up(PIN_EXP_CS);
-  gpio_set_function(PIN_EXP_SCK, GPIO_FUNC_SPI);
-  gpio_set_function(PIN_EXP_MOSI, GPIO_FUNC_SPI);
-  gpio_set_function(PIN_EXP_MISO, GPIO_FUNC_SPI);
+  /* Leave the unfinished host interface high impedance. */
+  gpio_init(PIN_EXP_SCK);
+  gpio_disable_pulls(PIN_EXP_SCK);
+  gpio_init(PIN_EXP_MOSI);
+  gpio_disable_pulls(PIN_EXP_MOSI);
+  gpio_init(PIN_EXP_MISO);
+  gpio_disable_pulls(PIN_EXP_MISO);
+  gpio_init(PIN_EXP_CS);
+  gpio_disable_pulls(PIN_EXP_CS);
 
-  spi_init(spi0, 8 * 1000 * 1000);
-  gpio_set_function(PIN_ETH_SCLK, GPIO_FUNC_SPI);
-  gpio_set_function(PIN_ETH_MOSI, GPIO_FUNC_SPI);
-  gpio_set_function(PIN_ETH_MISO, GPIO_FUNC_SPI);
-  gpio_init(PIN_ETH_CS); gpio_set_dir(PIN_ETH_CS, GPIO_OUT); gpio_put(PIN_ETH_CS, 1);
-  gpio_init(PIN_ETH_RST); gpio_set_dir(PIN_ETH_RST, GPIO_OUT); gpio_put(PIN_ETH_RST, 1);
-  gpio_init(PIN_ETH_INT); gpio_set_dir(PIN_ETH_INT, GPIO_IN); gpio_pull_up(PIN_ETH_INT);
+  /* The board nets on GP4–GP7 do not match the SPI0 pin functions. */
+  output_init(PIN_ETH_CS, true);
+  output_init(PIN_ETH_SCLK, false);
+  output_init(PIN_ETH_MOSI, false);
+  gpio_init(PIN_ETH_MISO);
+  output_init(PIN_ETH_RST, true);
+  gpio_init(PIN_ETH_INT);
+  gpio_pull_up(PIN_ETH_INT);
 
   w5500_reset();
+  bool detected = w5500_read_common(W5500_VERSIONR) == W5500_VERSION;
   tusb_init();
 
-  absolute_time_t next = make_timeout_time_ms(400);
+  absolute_time_t next = get_absolute_time();
   bool on = false;
   while (true) {
     tud_task();
-    if (absolute_time_diff_us(get_absolute_time(), next) <= 0) {
-      on = !on;
-      gpio_put(PIN_LED, on || !gpio_get(PIN_ETH_INT));
-      next = make_timeout_time_ms(400);
+    if (time_reached(next)) {
+      bool linked = detected && (w5500_read_common(W5500_PHYCFGR) & W5500_PHY_LINK);
+      on = linked || !on;
+      gpio_put(PIN_LED, on);
+      next = make_timeout_time_ms(detected ? 400 : 100);
     }
   }
 }

@@ -46,8 +46,25 @@ VID/PID **0x1209 / 0x0017**.
 | ETH_SCLK/MOSI/MISO/CS | 6–9 | GP4–7 | To W5500 SPI |
 | SDA/SCL | 10–11 | GP8–9 | MB I2C |
 | ETH_INT / ETH_RST | 12–13 | GP10–11 | W5500 |
-| LED_ACT | 19 | GP17 | Heartbeat / INT mirror |
+| LED_ACT | 19 | GP17 | W5500 probe and PHY link indicator |
 | USB | 16–17 | — | Bring-up |
+
+## W5500 bring-up
+
+The firmware uses GPIO-driven mode 0 SPI because the board's GP4–GP7
+signal order differs from the RP2040 hardware SPI mapping. The probe
+reads W5500 `VERSIONR` after reset and expects `0x04`. When detection
+passes, the firmware reads the PHY link bit every 400 ms.
+
+- Solid LED means the PHY reports link up.
+- LED toggling every 400 ms means the chip responded and the PHY reports link down.
+- LED toggling every 100 ms means the chip did not return its expected version at startup.
+
+USB HID enumeration remains a bring-up check. The motherboard expansion
+SPI pins remain inputs until a host protocol is implemented. Link status
+does not establish packet forwarding. Physical validation remains pending.
+
+[W5500 datasheet](https://docs.wiznet.io/img/products/w5500/W5500_ds_v110e.pdf) · [RP2040 datasheet](https://pip.raspberrypi.com/categories/814-rp2040)
 
 ## Related
 
