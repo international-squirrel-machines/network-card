@@ -44,6 +44,14 @@ def normalized(file, root):
             return entries
     data = file.read_bytes()
     if file.suffix == ".stl":
+        # OpenSCAD can enumerate the same ASCII STL facets in different orders.
+        lines = data.splitlines()
+        if (len(lines) > 2 and lines[0].startswith(b"solid ")
+                and lines[-1].startswith(b"endsolid ")):
+            body = b"\n".join(lines[1:-1])
+            facets = re.findall(rb"(?m)^ *facet normal [^\n]+\n(?:[^\n]*\n){5} *endfacet$", body)
+            if facets and len(b"\n".join(facets)) == len(body):
+                return lines[0], lines[-1], sorted(facets)
         return data
     data = data.replace(b"\r\n", b"\n").replace(str(root).encode(), b"<device-root>")
     if file.suffix in (".kicad_sch", ".kicad_pcb"):
