@@ -70,7 +70,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: international-squirrel-machines/ism-hardware-build-tools
-          ref: b306162738b3a72ff9fc6a0c042bec448aa033f3
+          ref: 367e583c6a20b31b7a49add4a99ea68e85aeb1cc
           path: .deps/scripts
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -97,25 +97,26 @@ jobs:
           python3 -B .github/check_source_inputs.py .deps/common .deps/scripts "$candidate"
           diff -qr "$baseline/common/kicad" "$candidate/common/kicad"
           diff -qr "$baseline/scripts/ism_hw" "$candidate/scripts/ism_hw"
-      - name: Install KiCad 8
-        run: |
-          sudo add-apt-repository --no-update -y ppa:kicad/kicad-8.0-releases
-          sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends kicad kicad-symbols kicad-footprints
-          mkdir -p "$HOME/.config/kicad/8.0"
-          cp /usr/share/kicad/template/sym-lib-table /usr/share/kicad/template/fp-lib-table "$HOME/.config/kicad/8.0/"
-          kicad-cli version | grep -E '^8\.'
-          /usr/bin/python3 -c 'import pcbnew'
       - name: Regenerate both device trees and compare artifacts
+        env:
+          KICAD_IMAGE: kicad/kicad@sha256:5716d82aa247abdbe512650eb4e8fce5a4031cbbef0a2c8df83208a69fef87b2
         run: |
-          parity="$RUNNER_TEMP/network-card-parity"
-          for side in original device; do
-            cad=0
-            (cd "$parity/$side" && /usr/bin/python3 scripts/build_network_card.py) > "$parity/$side/cad.log" 2>&1 || cad=$?
-            printf '%s\n' "$cad" > "$parity/$side/status.txt"
-            cat "$parity/$side/cad.log"
-          done
-          python3 -B .github/compare_device_outputs.py "$parity"
+          docker run --rm --network none --user 0:0 \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/network-card-parity,target=/parity" \
+            --workdir /workspace --entrypoint /bin/bash "$KICAD_IMAGE" -ec '
+              kicad-cli version | grep -E "^8\.0\.9"
+              mkdir -p "$HOME/.config/kicad/8.0"
+              cp /usr/share/kicad/template/{sym-lib-table,fp-lib-table} "$HOME/.config/kicad/8.0/"
+              /usr/bin/python3 -B .deps/scripts/scripts/prepare_kicad_symbols.py /usr/share/kicad/symbols
+              for side in original device; do
+                cad=0
+                (cd "/parity/$side" && /usr/bin/python3 scripts/build_network_card.py) > "/parity/$side/cad.log" 2>&1 || cad=$?
+                printf "%s\n" "$cad" > "/parity/$side/status.txt"
+                cat "/parity/$side/cad.log"
+              done
+              python3 -B .github/compare_device_outputs.py /parity
+            '
       - name: Upload migration parity evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
