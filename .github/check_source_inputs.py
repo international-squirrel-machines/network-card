@@ -2,6 +2,7 @@
 import ast
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from zipfile import ZipFile
@@ -17,7 +18,7 @@ def check_checkout(path, expected):
     require(revision.strip() == expected, f"{path}: dependency revision differs")
 
 
-common, scripts = map(Path, sys.argv[1:])
+common, scripts, staged = map(Path, sys.argv[1:])
 check_checkout(common, "c09acb1486e86010893a5bd4de3c2aac1ee1a7aa")
 check_checkout(scripts, "b306162738b3a72ff9fc6a0c042bec448aa033f3")
 
@@ -37,7 +38,7 @@ for name in footprints:
 for name in symbol_names:
     require(f'(symbol "{name}"' in symbols, f"missing symbol {name}")
 
-generator = scripts / "scripts/build_network_card.py"
+generator = Path("scripts/build_network_card.py")
 for path in [generator, *(scripts / "scripts/ism_hw").glob("*.py")]:
     ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 require((scripts / "scripts/ism_hw/pcb_builder.py").is_file(), "missing PCB generator helper")
@@ -51,3 +52,12 @@ with ZipFile("network-card/fab/ism-network-card-gerbers.zip") as archive:
                             and Path(item).suffix.lower() in suffixes for item in members),
             "unexpected fabrication archive member")
 print(f"Checked {len(footprints)} shared footprint reference(s), {len(symbol_names)} symbol reference(s), the generator syntax, and fabrication archive.")
+
+# Assemble only this device and the pinned shared paths. Keep generator writes
+# out of the clean checkout and preserve the original relative library layout.
+staged.mkdir(parents=True)
+shutil.copytree("network-card", staged / "network-card")
+shutil.copytree(library, staged / "common/kicad")
+shutil.copytree(scripts / "scripts/ism_hw", staged / "scripts/ism_hw")
+shutil.copy2(generator, staged / "scripts/build_network_card.py")
+print("Assembled the device generator with its pinned sibling dependencies.")
