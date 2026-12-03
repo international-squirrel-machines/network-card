@@ -20,7 +20,7 @@ def check_checkout(path, expected):
 
 common, scripts, staged = map(Path, sys.argv[1:])
 check_checkout(common, "c09acb1486e86010893a5bd4de3c2aac1ee1a7aa")
-check_checkout(scripts, "367e583c6a20b31b7a49add4a99ea68e85aeb1cc")
+check_checkout(scripts, "f15410ad648168ad31aaffbebaf7378b4bb1dd1f")
 
 kicad = Path("network-card/kicad")
 library = common / "common/kicad"
