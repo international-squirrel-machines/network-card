@@ -48,8 +48,8 @@ def g(x: float) -> float:
 def parse_pins(block: str) -> dict[str, tuple[float, float, str]]:
     out: dict[str, tuple[float, float, str]] = {}
     for m in re.finditer(
-        r'\(pin \w+ \w+ \(at ([-\d.]+) ([-\d.]+) [-\d.]+\)[\s\S]*?'
-        r'\(name "([^"]*)"[\s\S]*?\(number "([^"]+)"',
+        r'\(pin\s+\w+\s+\w+\s+\(at\s+([-\d.]+)\s+([-\d.]+)\s+[-\d.]+\)[\s\S]*?'
+        r'\(name\s+"([^"]*)"[\s\S]*?\(number\s+"([^"]+)"',
         block,
     ):
         out[m.group(4)] = (float(m.group(1)), float(m.group(2)), m.group(3))

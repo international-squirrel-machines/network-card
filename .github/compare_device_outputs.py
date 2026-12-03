@@ -1,0 +1,80 @@
+"""Compare outputs from two clean network-card builds on the same runner."""
+from pathlib import Path
+import json
+import re
+import sys
+from zipfile import ZipFile
+
+FILES = (
+    "kicad/ism-network-card.kicad_pro",
+    "kicad/ism-network-card.kicad_sch",
+    "kicad/ism-network-card.kicad_pcb",
+    "kicad/sym-lib-table",
+    "kicad/fp-lib-table",
+    "kicad/erc.rpt",
+    "kicad/drc.rpt",
+    "fab/BOM.csv",
+    "fab/ism-network-card-cpl.csv",
+    "fab/ism-network-card-gerbers.zip",
+    "shell/cooler_shroud.stl",
+    "shell/slot_bracket.stl",
+    "shell/cooler_shroud.step",
+    "shell/slot_bracket.step",
+)
+UUID = re.compile(rb"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b")
+
+
+def normalized(file, root):
+    if file.suffix == ".zip":
+        with ZipFile(file) as archive:
+            entries = {}
+            for name in archive.namelist():
+                if name in entries:
+                    raise ValueError(f"duplicate archive member {name}")
+                data = archive.read(name)
+                if name.endswith(".gbrjob"):
+                    job = json.loads(data)
+                    job.get("Header", {}).pop("CreationDate", None)
+                    data = json.dumps(job, sort_keys=True).encode()
+                else:
+                    data = b"\n".join(line for line in data.splitlines()
+                                       if b"TF.CreationDate" not in line
+                                       and not line.startswith(b";Date:"))
+                entries[name] = data
+            return entries
+    data = file.read_bytes()
+    if file.suffix == ".stl":
+        return data
+    data = data.replace(b"\r\n", b"\n").replace(str(root).encode(), b"<device-root>")
+    if file.suffix in (".kicad_sch", ".kicad_pcb"):
+        # Preserve relationships between repeated identifiers while ignoring UUID randomness.
+        ids = {}
+        data = UUID.sub(lambda m: ids.setdefault(
+            m.group(), f"<id-{len(ids)}>".encode()
+        ), data)
+    return data
+
+
+def main(root):
+    old, new = root / "original", root / "device"
+    success = True
+    for stage in (old, new):
+        cad, shell = (stage / "status.txt").read_text().split()
+        print(f"{stage.name}: CAD exit {cad}, mechanical exit {shell}")
+        if cad != "0" or shell != "0":
+            success = False
+    for name in FILES:
+        left, right = old / "network-card" / name, new / "network-card" / name
+        if not left.is_file() or not right.is_file():
+            print(f"Missing output: {name} (original={left.is_file()}, device={right.is_file()})")
+            success = False
+        elif normalized(left, old) != normalized(right, new):
+            print(f"Output differs: {name}")
+            success = False
+        else:
+            print(f"Equivalent: {name}")
+    return 0 if success else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(Path(sys.argv[1]).resolve()))

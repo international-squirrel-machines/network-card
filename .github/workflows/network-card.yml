@@ -47,6 +47,7 @@ jobs:
           test -s "build/$TARGET.uf2"
           file "build/$TARGET.uf2"
           sha256sum "build/$TARGET.uf2"
+          echo "7a1d2365fc23c56d5672de70eb5b87f8abfbb4a30fbc93a5c3a2068a05a817e4  build/$TARGET.uf2" | sha256sum --check
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ism_network_card
@@ -72,19 +73,62 @@ jobs:
           ref: b306162738b3a72ff9fc6a0c042bec448aa033f3
           path: .deps/scripts
           persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: squirelworks/international-squirrel-machines
+          ref: 98f5c515602d6a5f3428cb543b7c2596f46ca887
+          path: .deps/source
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /network-card/
+            /common/kicad/
+            /scripts/build_network_card.py
+            /scripts/ism_hw/
       - name: Verify pinned network-card source inputs
-        run: python3 -B .github/check_source_inputs.py .deps/common .deps/scripts "$RUNNER_TEMP/network-card-cad"
+        run: |
+          baseline="$RUNNER_TEMP/network-card-parity/original"
+          candidate="$RUNNER_TEMP/network-card-parity/device"
+          mkdir -p "$baseline/scripts" "$baseline/common" "$baseline/network-card/shell"
+          cp -a .deps/source/common/kicad "$baseline/common/kicad"
+          cp -a .deps/source/scripts/ism_hw "$baseline/scripts/ism_hw"
+          cp .deps/source/scripts/build_network_card.py "$baseline/scripts/"
+          cp .deps/source/network-card/shell/{case.scad,export.sh} "$baseline/network-card/shell/"
+          python3 -B .github/check_source_inputs.py .deps/common .deps/scripts "$candidate"
+          diff -qr "$baseline/common/kicad" "$candidate/common/kicad"
+          diff -qr "$baseline/scripts/ism_hw" "$candidate/scripts/ism_hw"
       - name: Install KiCad 8
         run: |
           sudo add-apt-repository --no-update -y ppa:kicad/kicad-8.0-releases
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends kicad kicad-symbols kicad-footprints
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends kicad kicad-symbols kicad-footprints openscad
           mkdir -p "$HOME/.config/kicad/8.0"
           cp /usr/share/kicad/template/sym-lib-table /usr/share/kicad/template/fp-lib-table "$HOME/.config/kicad/8.0/"
           kicad-cli version | grep -E '^8\.'
           /usr/bin/python3 -c 'import pcbnew'
-      - name: Regenerate and check the network-card board
+      - name: Regenerate both device trees and compare artifacts
         run: |
-          cd "$RUNNER_TEMP/network-card-cad"
-          /usr/bin/python3 scripts/build_network_card.py
-          test -s network-card/fab/ism-network-card-gerbers.zip
+          parity="$RUNNER_TEMP/network-card-parity"
+          for side in original device; do
+            cad=0
+            shell=0
+            (cd "$parity/$side" && /usr/bin/python3 scripts/build_network_card.py) > "$parity/$side/cad.log" 2>&1 || cad=$?
+            (cd "$parity/$side" && bash network-card/shell/export.sh) > "$parity/$side/shell.log" 2>&1 || shell=$?
+            printf '%s %s\n' "$cad" "$shell" > "$parity/$side/status.txt"
+            cat "$parity/$side/cad.log" "$parity/$side/shell.log"
+          done
+          python3 -B .github/compare_device_outputs.py "$parity"
+      - name: Upload migration parity evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: network-card-parity
+          path: |
+            ${{ runner.temp }}/network-card-parity/*/*.log
+            ${{ runner.temp }}/network-card-parity/*/status.txt
+            ${{ runner.temp }}/network-card-parity/*/network-card/kicad/*.kicad*
+            ${{ runner.temp }}/network-card-parity/*/network-card/kicad/*.rpt
+            ${{ runner.temp }}/network-card-parity/*/network-card/fab/*
+            ${{ runner.temp }}/network-card-parity/*/network-card/shell/*.stl
+            ${{ runner.temp }}/network-card-parity/*/network-card/shell/*.step
+          if-no-files-found: warn

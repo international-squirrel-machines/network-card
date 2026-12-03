@@ -56,7 +56,10 @@ print(f"Checked {len(footprints)} shared footprint reference(s), {len(symbol_nam
 # Assemble only this device and the pinned shared paths. Keep generator writes
 # out of the clean checkout and preserve the original relative library layout.
 staged.mkdir(parents=True)
-shutil.copytree("network-card", staged / "network-card")
+shell = staged / "network-card/shell"
+shell.mkdir(parents=True)
+for name in ("case.scad", "export.sh"):
+    shutil.copy2(Path("network-card/shell") / name, shell / name)
 shutil.copytree(library, staged / "common/kicad")
 shutil.copytree(scripts / "scripts/ism_hw", staged / "scripts/ism_hw")
 shutil.copy2(generator, staged / "scripts/build_network_card.py")
