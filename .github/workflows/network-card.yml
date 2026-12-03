@@ -100,8 +100,8 @@ jobs:
       - name: Install KiCad 8
         run: |
           sudo add-apt-repository --no-update -y ppa:kicad/kicad-8.0-releases
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends kicad kicad-symbols kicad-footprints openscad
+          sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends kicad kicad-symbols kicad-footprints
           mkdir -p "$HOME/.config/kicad/8.0"
           cp /usr/share/kicad/template/sym-lib-table /usr/share/kicad/template/fp-lib-table "$HOME/.config/kicad/8.0/"
           kicad-cli version | grep -E '^8\.'
@@ -111,11 +111,9 @@ jobs:
           parity="$RUNNER_TEMP/network-card-parity"
           for side in original device; do
             cad=0
-            shell=0
             (cd "$parity/$side" && /usr/bin/python3 scripts/build_network_card.py) > "$parity/$side/cad.log" 2>&1 || cad=$?
-            (cd "$parity/$side" && bash network-card/shell/export.sh) > "$parity/$side/shell.log" 2>&1 || shell=$?
-            printf '%s %s\n' "$cad" "$shell" > "$parity/$side/status.txt"
-            cat "$parity/$side/cad.log" "$parity/$side/shell.log"
+            printf '%s\n' "$cad" > "$parity/$side/status.txt"
+            cat "$parity/$side/cad.log"
           done
           python3 -B .github/compare_device_outputs.py "$parity"
       - name: Upload migration parity evidence
@@ -129,6 +127,46 @@ jobs:
             ${{ runner.temp }}/network-card-parity/*/network-card/kicad/*.kicad*
             ${{ runner.temp }}/network-card-parity/*/network-card/kicad/*.rpt
             ${{ runner.temp }}/network-card-parity/*/network-card/fab/*
-            ${{ runner.temp }}/network-card-parity/*/network-card/shell/*.stl
-            ${{ runner.temp }}/network-card-parity/*/network-card/shell/*.step
+          if-no-files-found: warn
+
+  mechanical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: squirelworks/international-squirrel-machines
+          ref: 98f5c515602d6a5f3428cb543b7c2596f46ca887
+          path: .deps/source
+          persist-credentials: false
+          sparse-checkout: network-card/shell
+      - name: Install OpenSCAD
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends openscad
+          openscad --version
+      - name: Regenerate and compare shell outputs
+        run: |
+          parity="$RUNNER_TEMP/network-card-mechanical"
+          for side in original device; do
+            stage="$parity/$side"
+            fixture="network-card/shell"
+            if [ "$side" = original ]; then fixture=".deps/source/$fixture"; fi
+            mkdir -p "$stage/network-card/shell"
+            cp "$fixture"/{case.scad,export.sh} "$stage/network-card/shell/"
+            status=0
+            (cd "$stage" && bash network-card/shell/export.sh) > "$stage/shell.log" 2>&1 || status=$?
+            printf '%s\n' "$status" > "$stage/status.txt"
+            cat "$stage/shell.log"
+          done
+          python3 -B .github/compare_device_outputs.py "$parity" --mechanical
+      - name: Upload mechanical parity evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: network-card-mechanical
+          path: ${{ runner.temp }}/network-card-mechanical/
           if-no-files-found: warn

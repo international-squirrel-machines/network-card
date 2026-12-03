@@ -55,15 +55,17 @@ def normalized(file, root):
     return data
 
 
-def main(root):
+def main(root, mechanical_only=False):
     old, new = root / "original", root / "device"
     success = True
     for stage in (old, new):
-        cad, shell = (stage / "status.txt").read_text().split()
-        print(f"{stage.name}: CAD exit {cad}, mechanical exit {shell}")
-        if cad != "0" or shell != "0":
+        statuses = (stage / "status.txt").read_text().split()
+        print(f"{stage.name}: exit codes {' '.join(statuses)}")
+        if statuses != ["0"]:
             success = False
     for name in FILES:
+        if mechanical_only != name.startswith("shell/"):
+            continue
         left, right = old / "network-card" / name, new / "network-card" / name
         if not left.is_file() or not right.is_file():
             print(f"Missing output: {name} (original={left.is_file()}, device={right.is_file()})")
@@ -77,4 +79,4 @@ def main(root):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(Path(sys.argv[1]).resolve()))
+    raise SystemExit(main(Path(sys.argv[1]).resolve(), "--mechanical" in sys.argv[2:]))
