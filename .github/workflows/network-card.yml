@@ -216,8 +216,10 @@ jobs:
         run: |
           set -euo pipefail
           # Relative symlinks so container bind-mounts still resolve.
+          # Remove tracked scripts/ so the build-tools pin can occupy that path.
           ln -sfn .deps/library common
           ln -sfn library .deps/common
+          rm -rf scripts
           ln -sfn .deps/build-tools scripts
           ln -sfn .deps/cad-verifier tools
           test -f tools/cad_verify.py
@@ -285,8 +287,10 @@ jobs:
       - name: Stage tools/, scripts/, common/ (relative)
         run: |
           set -euo pipefail
+          # Remove tracked scripts/ so the build-tools pin can occupy that path.
           ln -sfn .deps/library common
           ln -sfn library .deps/common
+          rm -rf scripts
           ln -sfn .deps/build-tools scripts
           ln -sfn .deps/cad-verifier tools
           test -f tools/cad_verify.py
