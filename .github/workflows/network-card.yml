@@ -83,16 +83,29 @@ jobs:
           ref: 3b97d05f6cf80709f677e56f173c223b32064c65
           path: .deps/build-tools
           persist-credentials: false
-      - name: Symlink pinned shared checkouts
+      - name: Stage pinned shared checkouts
         run: |
-          # Relative targets so Docker bind-mount resolves inside /workspace.
-          ln -sfn .deps/library common
-          ln -sfn ../.deps/build-tools/ism_hw scripts/ism_hw
-          test -d common/kicad
-          test -d scripts/ism_hw
-          test -e .deps/build-tools/prepare_kicad_symbols.py
+          # Relative symlinks so the KiCad container bind-mount at /workspace still resolves.
+          # ism_hw/util.REPO_ROOT is parents[2] of ism_hw/ → .deps when scripts/ is the
+          # build-tools checkout, so mirror the library at .deps/common for ISM_SYM loads.
           git -C .deps/library rev-parse HEAD
           git -C .deps/build-tools rev-parse HEAD
+          ln -sfn .deps/library common
+          ln -sfn library .deps/common
+          device_gen="$(mktemp)"
+          cp scripts/build_network_card.py "$device_gen"
+          rm -rf scripts
+          ln -sfn .deps/build-tools scripts
+          cp "$device_gen" scripts/build_network_card.py
+          rm -f "$device_gen"
+          test -d common/kicad
+          test -f .deps/common/kicad/ISM.kicad_sym
+          test -f scripts/ism_hw/__init__.py
+          test -f scripts/build_network_card.py
+          test -e .deps/build-tools/prepare_kicad_symbols.py
+          readlink common
+          readlink scripts
+          readlink .deps/common
       - name: Regenerate CAD in KiCad container
         env:
           KICAD_IMAGE: kicad/kicad@sha256:5716d82aa247abdbe512650eb4e8fce5a4031cbbef0a2c8df83208a69fef87b2
@@ -105,8 +118,8 @@ jobs:
               mkdir -p "$HOME/.config/kicad/8.0"
               cp /usr/share/kicad/template/{sym-lib-table,fp-lib-table} "$HOME/.config/kicad/8.0/"
               /usr/bin/python3 -B .deps/build-tools/prepare_kicad_symbols.py /usr/share/kicad/symbols
+              test -f .deps/common/kicad/ISM.kicad_sym
               test -d common/kicad
-              test -d scripts/ism_hw
               /usr/bin/python3 -B scripts/build_network_card.py
               test -s fab/ism-network-card-gerbers.zip
               test -s fab/BOM.csv
