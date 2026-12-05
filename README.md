@@ -4,7 +4,7 @@ SPI Ethernet NIC for the ISM motherboard `J_EXP` slot. Original International Sq
 
 Generate: `python3 scripts/build_network_card.py` — **ERC 0 / DRC 0**.
 
-Pin [ism-kicad-library](https://github.com/international-squirrel-machines/ism-kicad-library/tree/75ca79338607d014f96ca0aa0fdbeac130050ae1) and [ism-hardware-build-tools](https://github.com/international-squirrel-machines/ism-hardware-build-tools/tree/3b97d05f6cf80709f677e56f173c223b32064c65), then symlink those checkout roots as `common/` and expose build-tools helpers on `PYTHONPATH` (or as `scripts/` for shared packages). The device generator stays in this repository. Migration CI rebuilds the UF2 from this tree and the pinned SW source in matching temp layouts and compares the bytes.
+Pin [ism-kicad-library](https://github.com/international-squirrel-machines/ism-kicad-library/tree/75ca79338607d014f96ca0aa0fdbeac130050ae1) and [ism-hardware-build-tools](https://github.com/international-squirrel-machines/ism-hardware-build-tools/tree/3b97d05f6cf80709f677e56f173c223b32064c65), then symlink the library checkout as `common/` and `ism_hw` under `scripts/`. The device generator stays in this repository. CI builds the local UF2, regenerates CAD with the pinned shared checkouts, and exports the OpenSCAD shell — it does not check out or pin SW.
 
 ## Layout
 
