@@ -45,26 +45,40 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib ninja-build
           arm-none-eabi-gcc --version
-      - name: Build and verify UF2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: squirelworks/international-squirrel-machines
+          ref: 98f5c515602d6a5f3428cb543b7c2596f46ca887
+          path: .deps/source
+          persist-credentials: false
+          sparse-checkout: network-card/firmware
+      - name: Build and compare UF2 against pinned source
         env:
           PICO_SDK_PATH: ${{ github.workspace }}/.pico-sdk
           TARGET: ism_network_card
         run: |
           git rev-parse HEAD
-          # Keep the historical network-card/firmware source path so embedded
-          # __FILE__ strings match the pinned #290 UF2 checksum.
-          mkdir -p network-card
-          cp -a firmware network-card/firmware
-          cmake -S network-card/firmware -B build -G Ninja -DPICO_BOARD=pico
-          cmake --build build --target "$TARGET"
-          test -s "build/$TARGET.uf2"
-          file "build/$TARGET.uf2"
-          sha256sum "build/$TARGET.uf2"
-          echo "7a1d2365fc23c56d5672de70eb5b87f8abfbb4a30fbc93a5c3a2068a05a817e4  build/$TARGET.uf2" | sha256sum --check
+          mkdir -p artifacts
+          for side in original device; do
+            work="$(mktemp -d "$RUNNER_TEMP/firmware-$side.XXXXXX")"
+            if [ "$side" = original ]; then
+              src=".deps/source/network-card/firmware"
+            else
+              src="firmware"
+            fi
+            cp -a "$src" "$work/source"
+            cmake -S "$work/source" -B "$work/build" -G Ninja -DPICO_BOARD=pico
+            cmake --build "$work/build" --target "$TARGET"
+            test -s "$work/build/$TARGET.uf2"
+            file "$work/build/$TARGET.uf2"
+            sha256sum "$work/build/$TARGET.uf2"
+            cp "$work/build/$TARGET.uf2" "artifacts/$side.uf2"
+          done
+          cmp artifacts/original.uf2 artifacts/device.uf2
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ism_network_card
-          path: build/ism_network_card.uf2
+          path: artifacts/*.uf2
           if-no-files-found: error
 
   source-inputs:
