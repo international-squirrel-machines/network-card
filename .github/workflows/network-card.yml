@@ -4,14 +4,24 @@ on:
   push:
     branches: [main]
     paths:
-      - 'network-card/**'
+      - 'kicad/**'
+      - 'fab/**'
+      - 'firmware/**'
+      - 'shell/**'
       - 'scripts/build_network_card.py'
       - '.github/**'
+      - 'README.md'
+      - 'DESIGN.md'
   pull_request:
     paths:
-      - 'network-card/**'
+      - 'kicad/**'
+      - 'fab/**'
+      - 'firmware/**'
+      - 'shell/**'
       - 'scripts/build_network_card.py'
       - '.github/**'
+      - 'README.md'
+      - 'DESIGN.md'
   workflow_dispatch:
 
 permissions:
@@ -38,7 +48,7 @@ jobs:
       - name: Build and verify UF2
         env:
           PICO_SDK_PATH: ${{ github.workspace }}/.pico-sdk
-          SOURCE: network-card/firmware
+          SOURCE: firmware
           TARGET: ism_network_card
         run: |
           git rev-parse HEAD
@@ -64,14 +74,14 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: international-squirrel-machines/ism-kicad-library
-          ref: c09acb1486e86010893a5bd4de3c2aac1ee1a7aa
-          path: .deps/common
+          ref: 75ca79338607d014f96ca0aa0fdbeac130050ae1
+          path: .deps/library
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: international-squirrel-machines/ism-hardware-build-tools
-          ref: f15410ad648168ad31aaffbebaf7378b4bb1dd1f
-          path: .deps/scripts
+          ref: 3b97d05f6cf80709f677e56f173c223b32064c65
+          path: .deps/build-tools
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -85,6 +95,12 @@ jobs:
             /common/kicad/
             /scripts/build_network_card.py
             /scripts/ism_hw/
+      - name: Symlink pinned shared checkouts
+        run: |
+          ln -sfn "$GITHUB_WORKSPACE/.deps/library" "$GITHUB_WORKSPACE/common"
+          ln -sfn "$GITHUB_WORKSPACE/.deps/build-tools" "$GITHUB_WORKSPACE/.deps/scripts"
+          test -d common/kicad
+          test -d .deps/scripts/ism_hw
       - name: Verify pinned network-card source inputs
         run: |
           baseline="$RUNNER_TEMP/network-card-parity/original"
@@ -94,7 +110,7 @@ jobs:
           cp -a .deps/source/scripts/ism_hw "$baseline/scripts/ism_hw"
           cp .deps/source/scripts/build_network_card.py "$baseline/scripts/"
           cp .deps/source/network-card/shell/{case.scad,export.sh} "$baseline/network-card/shell/"
-          python3 -B .github/check_source_inputs.py .deps/common .deps/scripts "$candidate"
+          python3 -B .github/check_source_inputs.py .deps/library .deps/build-tools "$candidate"
           diff -qr "$baseline/common/kicad" "$candidate/common/kicad"
           diff -qr "$baseline/scripts/ism_hw" "$candidate/scripts/ism_hw"
       - name: Regenerate both device trees and compare artifacts
@@ -108,14 +124,16 @@ jobs:
               kicad-cli version | grep -E "^8\.0\.9"
               mkdir -p "$HOME/.config/kicad/8.0"
               cp /usr/share/kicad/template/{sym-lib-table,fp-lib-table} "$HOME/.config/kicad/8.0/"
-              /usr/bin/python3 -B .deps/scripts/scripts/prepare_kicad_symbols.py /usr/share/kicad/symbols
-              for side in original device; do
-                cad=0
-                (cd "/parity/$side" && /usr/bin/python3 scripts/build_network_card.py) > "/parity/$side/cad.log" 2>&1 || cad=$?
-                printf "%s\n" "$cad" > "/parity/$side/status.txt"
-                cat "/parity/$side/cad.log"
-              done
-              PYTHONPATH=.deps/scripts/scripts python3 -B .github/compare_device_outputs.py /parity
+              /usr/bin/python3 -B .deps/build-tools/prepare_kicad_symbols.py /usr/share/kicad/symbols
+              cad=0
+              (cd /parity/original && /usr/bin/python3 scripts/build_network_card.py) > /parity/original/cad.log 2>&1 || cad=$?
+              printf "%s\n" "$cad" > /parity/original/status.txt
+              cat /parity/original/cad.log
+              cad=0
+              (cd /parity/device && /usr/bin/python3 scripts/build_network_card.py) > /parity/device/cad.log 2>&1 || cad=$?
+              printf "%s\n" "$cad" > /parity/device/status.txt
+              cat /parity/device/cad.log
+              PYTHONPATH=.deps/build-tools python3 -B .github/compare_device_outputs.py /parity
             '
       - name: Upload migration parity evidence
         if: always()
@@ -125,6 +143,10 @@ jobs:
           path: |
             ${{ runner.temp }}/network-card-parity/*/*.log
             ${{ runner.temp }}/network-card-parity/*/status.txt
+            ${{ runner.temp }}/network-card-parity/*/kicad/*.kicad*
+            ${{ runner.temp }}/network-card-parity/*/kicad/*.rpt
+            ${{ runner.temp }}/network-card-parity/*/kicad/*-lib-table
+            ${{ runner.temp }}/network-card-parity/*/fab/*
             ${{ runner.temp }}/network-card-parity/*/network-card/kicad/*.kicad*
             ${{ runner.temp }}/network-card-parity/*/network-card/kicad/*.rpt
             ${{ runner.temp }}/network-card-parity/*/network-card/kicad/*-lib-table
@@ -155,12 +177,17 @@ jobs:
           parity="$RUNNER_TEMP/network-card-mechanical"
           for side in original device; do
             stage="$parity/$side"
-            fixture="network-card/shell"
-            if [ "$side" = original ]; then fixture=".deps/source/$fixture"; fi
-            mkdir -p "$stage/network-card/shell"
-            cp "$fixture"/{case.scad,export.sh} "$stage/network-card/shell/"
-            status=0
-            (cd "$stage" && bash network-card/shell/export.sh) > "$stage/shell.log" 2>&1 || status=$?
+            if [ "$side" = original ]; then
+              mkdir -p "$stage/network-card/shell"
+              cp .deps/source/network-card/shell/{case.scad,export.sh} "$stage/network-card/shell/"
+              status=0
+              (cd "$stage" && bash network-card/shell/export.sh) > "$stage/shell.log" 2>&1 || status=$?
+            else
+              mkdir -p "$stage/shell"
+              cp shell/{case.scad,export.sh} "$stage/shell/"
+              status=0
+              (cd "$stage" && bash shell/export.sh) > "$stage/shell.log" 2>&1 || status=$?
+            fi
             printf '%s\n' "$status" > "$stage/status.txt"
             cat "$stage/shell.log"
           done

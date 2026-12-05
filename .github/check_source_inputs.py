@@ -8,6 +8,10 @@ import sys
 from zipfile import ZipFile
 
 
+LIBRARY_PIN = "75ca79338607d014f96ca0aa0fdbeac130050ae1"
+BUILD_TOOLS_PIN = "3b97d05f6cf80709f677e56f173c223b32064c65"
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -19,11 +23,11 @@ def check_checkout(path, expected):
 
 
 common, scripts, staged = map(Path, sys.argv[1:])
-check_checkout(common, "c09acb1486e86010893a5bd4de3c2aac1ee1a7aa")
-check_checkout(scripts, "f15410ad648168ad31aaffbebaf7378b4bb1dd1f")
+check_checkout(common, LIBRARY_PIN)
+check_checkout(scripts, BUILD_TOOLS_PIN)
 
-kicad = Path("network-card/kicad")
-library = common / "common/kicad"
+kicad = Path("kicad")
+library = common / "kicad"
 board = (kicad / "ism-network-card.kicad_pcb").read_text(encoding="utf-8")
 schematic = (kicad / "ism-network-card.kicad_sch").read_text(encoding="utf-8")
 symbols = (library / "ISM.kicad_sym").read_text(encoding="utf-8")
@@ -39,11 +43,11 @@ for name in symbol_names:
     require(f'(symbol "{name}"' in symbols, f"missing symbol {name}")
 
 generator = Path("scripts/build_network_card.py")
-for path in [generator, *(scripts / "scripts/ism_hw").glob("*.py")]:
+for path in [generator, *(scripts / "ism_hw").glob("*.py")]:
     ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-require((scripts / "scripts/ism_hw/pcb_builder.py").is_file(), "missing PCB generator helper")
+require((scripts / "ism_hw/pcb_builder.py").is_file(), "missing PCB generator helper")
 
-with ZipFile("network-card/fab/ism-network-card-gerbers.zip") as archive:
+with ZipFile("fab/ism-network-card-gerbers.zip") as archive:
     require(archive.testzip() is None, "corrupt fabrication archive")
     suffixes = {".gbr", ".drl", ".gbrjob", ".gbl", ".gbs", ".gbp", ".gbo",
                 ".gm1", ".gtl", ".gts", ".gtp", ".gto", ".g2", ".g3"}
@@ -53,14 +57,16 @@ with ZipFile("network-card/fab/ism-network-card-gerbers.zip") as archive:
             "unexpected fabrication archive member")
 print(f"Checked {len(footprints)} shared footprint reference(s), {len(symbol_names)} symbol reference(s), the generator syntax, and fabrication archive.")
 
-# Assemble only this device and the pinned shared paths. Keep generator writes
-# out of the clean checkout and preserve the original relative library layout.
+# Assemble a flat device tree with pinned checkout roots symlinked as common/
+# and scripts/. Keep the flat device generator beside a scripts/ism_hw symlink.
 staged.mkdir(parents=True)
-shell = staged / "network-card/shell"
+shell = staged / "shell"
 shell.mkdir(parents=True)
 for name in ("case.scad", "export.sh"):
-    shutil.copy2(Path("network-card/shell") / name, shell / name)
-shutil.copytree(library, staged / "common/kicad")
-shutil.copytree(scripts / "scripts/ism_hw", staged / "scripts/ism_hw")
-shutil.copy2(generator, staged / "scripts/build_network_card.py")
+    shutil.copy2(Path("shell") / name, shell / name)
+(staged / "common").symlink_to(common.resolve())
+device_scripts = staged / "scripts"
+device_scripts.mkdir()
+(device_scripts / "ism_hw").symlink_to((scripts / "ism_hw").resolve())
+shutil.copy2(generator, device_scripts / "build_network_card.py")
 print("Assembled the device generator with its pinned sibling dependencies.")
