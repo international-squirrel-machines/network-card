@@ -22,10 +22,27 @@ on:
       - '.github/**'
       - 'README.md'
       - 'DESIGN.md'
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
+    inputs:
+      fail_on_warning:
+        description: "Also fail on OpenSCAD warnings (non-manifold etc.)"
+        type: boolean
+        default: false
+      require_fab:
+        description: "Also fail if any device lacks fab outputs"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+env:
+  LIBRARY_REF: 03ef1296e7b5082cb1ba091fed146666599f1cbb
+  BUILD_TOOLS_REF: c3c0c61636a2f96c0ee50e68ff98bfe933381b8f
+  CAD_VERIFIER_REF: 69b12c03051669784ef25d67d9bab177906ffdce
+  KICAD_IMAGE: kicad/kicad@sha256:5716d82aa247abdbe512650eb4e8fce5a4031cbbef0a2c8df83208a69fef87b2
 
 jobs:
   firmware:
@@ -74,22 +91,25 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: international-squirrel-machines/ism-kicad-library
-          ref: 75ca79338607d014f96ca0aa0fdbeac130050ae1
+          ref: ${{ env.LIBRARY_REF }}
           path: .deps/library
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: international-squirrel-machines/ism-hardware-build-tools
-          ref: 3b97d05f6cf80709f677e56f173c223b32064c65
+          ref: ${{ env.BUILD_TOOLS_REF }}
           path: .deps/build-tools
           persist-credentials: false
       - name: Stage pinned shared checkouts
         run: |
+          set -euo pipefail
           # Relative symlinks so the KiCad container bind-mount at /workspace still resolves.
           # ism_hw/util.REPO_ROOT is parents[2] of ism_hw/ → .deps when scripts/ is the
           # build-tools checkout, so mirror the library at .deps/common for ISM_SYM loads.
-          git -C .deps/library rev-parse HEAD
-          git -C .deps/build-tools rev-parse HEAD
+          git -C .deps/library rev-parse HEAD | tee artifacts-rev-library.txt
+          git -C .deps/build-tools rev-parse HEAD | tee artifacts-rev-build-tools.txt
+          test "$(cat artifacts-rev-library.txt)" = "$LIBRARY_REF"
+          test "$(cat artifacts-rev-build-tools.txt)" = "$BUILD_TOOLS_REF"
           ln -sfn .deps/library common
           ln -sfn library .deps/common
           device_gen="$(mktemp)"
@@ -107,8 +127,6 @@ jobs:
           readlink scripts
           readlink .deps/common
       - name: Regenerate CAD in KiCad container
-        env:
-          KICAD_IMAGE: kicad/kicad@sha256:5716d82aa247abdbe512650eb4e8fce5a4031cbbef0a2c8df83208a69fef87b2
         run: |
           docker run --rm --network none --user 0:0 \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace" \
@@ -163,3 +181,173 @@ jobs:
           name: network-card-shell
           path: shell/
           if-no-files-found: warn
+
+  device-projects:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [kicad, shell]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: international-squirrel-machines/ism-kicad-library
+          ref: ${{ env.LIBRARY_REF }}
+          path: .deps/library
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: international-squirrel-machines/ism-hardware-build-tools
+          ref: ${{ env.BUILD_TOOLS_REF }}
+          path: .deps/build-tools
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: international-squirrel-machines/ism-cad-verifier
+          ref: ${{ env.CAD_VERIFIER_REF }}
+          path: .deps/cad-verifier
+          persist-credentials: false
+      - name: Stage tools/, scripts/, common/ (relative)
+        run: |
+          set -euo pipefail
+          # Relative symlinks so container bind-mounts still resolve.
+          ln -sfn .deps/library common
+          ln -sfn library .deps/common
+          ln -sfn .deps/build-tools scripts
+          ln -sfn .deps/cad-verifier tools
+          test -f tools/cad_verify.py
+          test -f scripts/ci_check_project.sh
+          test -d common/kicad
+          test -f .deps/common/kicad/ISM.kicad_sym
+          test "$(git -C .deps/library rev-parse HEAD)" = "$LIBRARY_REF"
+          test "$(git -C .deps/build-tools rev-parse HEAD)" = "$BUILD_TOOLS_REF"
+          test "$(git -C .deps/cad-verifier rev-parse HEAD)" = "$CAD_VERIFIER_REF"
+          readlink common
+          readlink scripts
+          readlink tools
+          readlink .deps/common
+      - name: Install tools for project
+        run: |
+          set -euo pipefail
+          PROJECT="${{ matrix.project }}"
+          need_kicad=0
+          need_scad=0
+          if compgen -G "${PROJECT}/*.kicad_pro" > /dev/null; then need_kicad=1; fi
+          if compgen -G "${PROJECT}/*.scad" > /dev/null; then need_scad=1; fi
+          echo "need_kicad=${need_kicad} need_scad=${need_scad}"
+          if [[ "$need_kicad" == "1" ]]; then
+            bash scripts/ci_kicad_container.sh
+          fi
+          if [[ "$need_scad" == "1" ]] && ! command -v openscad >/dev/null 2>&1; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openscad
+            openscad --version | head -1
+          fi
+      - name: Check project
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: |
+          set -euo pipefail
+          chmod +x scripts/ci_check_project.sh
+          scripts/ci_check_project.sh "${{ matrix.project }}"
+
+  cad-verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: international-squirrel-machines/ism-kicad-library
+          ref: ${{ env.LIBRARY_REF }}
+          path: .deps/library
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: international-squirrel-machines/ism-hardware-build-tools
+          ref: ${{ env.BUILD_TOOLS_REF }}
+          path: .deps/build-tools
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: international-squirrel-machines/ism-cad-verifier
+          ref: ${{ env.CAD_VERIFIER_REF }}
+          path: .deps/cad-verifier
+          persist-credentials: false
+      - name: Stage tools/, scripts/, common/ (relative)
+        run: |
+          set -euo pipefail
+          ln -sfn .deps/library common
+          ln -sfn library .deps/common
+          ln -sfn .deps/build-tools scripts
+          ln -sfn .deps/cad-verifier tools
+          test -f tools/cad_verify.py
+          test -f scripts/ci_kicad_container.sh
+          test -d common/kicad
+          test -f .deps/common/kicad/ISM.kicad_sym
+          test "$(git -C .deps/library rev-parse HEAD)" = "$LIBRARY_REF"
+          test "$(git -C .deps/build-tools rev-parse HEAD)" = "$BUILD_TOOLS_REF"
+          test "$(git -C .deps/cad-verifier rev-parse HEAD)" = "$CAD_VERIFIER_REF"
+          readlink common
+          readlink scripts
+          readlink tools
+          readlink .deps/common
+      - name: Install OpenSCAD + Python mesh deps
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            openscad xvfb python3-pip
+          pip3 install --user --break-system-packages trimesh numpy networkx scipy
+          openscad --version
+      - name: Set up pinned KiCad CLI wrapper
+        run: bash scripts/ci_kicad_container.sh
+      - name: ERC/DRC baseline on PR base commit
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          ln -sfn "$GITHUB_WORKSPACE/.deps/library" "$RUNNER_TEMP/base/common"
+          # Head's tools/cad_verify.py so base and head are measured the same way.
+          python3 tools/cad_verify.py --repo "$RUNNER_TEMP/base" --out cad-verify-base \
+            --skip-scad --kicad-mode report 2>&1 | tee cad-verify-base.log
+      - name: Render, ERC/DRC, fab-readiness
+        env:
+          FAIL_ON_WARNING: ${{ inputs.fail_on_warning && '--fail-on-warning' || '' }}
+          REQUIRE_FAB: ${{ inputs.require_fab && '--require-fab' || '' }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -o pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            KICAD_ARGS="--kicad-mode new --baseline cad-verify-base"
+          else
+            KICAD_ARGS="--kicad-mode report"
+          fi
+          # shellcheck disable=SC2086
+          xvfb-run -a python3 tools/cad_verify.py --repo . --out cad-verify-out \
+            --timeout 600 $KICAD_ARGS $FAIL_ON_WARNING $REQUIRE_FAB 2>&1 | tee cad-verify-out.log
+          rc=${PIPESTATUS[0]}
+          cat cad-verify-out/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$rc"
+      - name: Upload cad-verify reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: network-card-cad-verify
+          path: |
+            cad-verify-out/
+            cad-verify-out.log
+            cad-verify-base/
+            cad-verify-base.log
+          if-no-files-found: warn
+          retention-days: 30

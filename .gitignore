@@ -1,2 +1,7 @@
 __pycache__/
 *.py[cod]
+
+# Local shared checkouts (CI stages these as relative symlinks)
+/tools
+/common
+/.deps
