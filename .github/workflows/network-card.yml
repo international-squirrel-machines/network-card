@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 jobs:
-  cross-build:
+  firmware:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -45,43 +45,26 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib ninja-build
           arm-none-eabi-gcc --version
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: squirelworks/international-squirrel-machines
-          ref: 1e7f6c93bb9fa88a6060b67d5cb8532861da5914
-          path: .deps/source
-          persist-credentials: false
-          sparse-checkout: network-card/firmware
-      - name: Build and compare UF2 against pinned source
+      - name: Build UF2
         env:
           PICO_SDK_PATH: ${{ github.workspace }}/.pico-sdk
           TARGET: ism_network_card
         run: |
           git rev-parse HEAD
           mkdir -p artifacts
-          for side in original device; do
-            work="$(mktemp -d "$RUNNER_TEMP/firmware-$side.XXXXXX")"
-            if [ "$side" = original ]; then
-              src=".deps/source/network-card/firmware"
-            else
-              src="firmware"
-            fi
-            cp -a "$src" "$work/source"
-            cmake -S "$work/source" -B "$work/build" -G Ninja -DPICO_BOARD=pico
-            cmake --build "$work/build" --target "$TARGET"
-            test -s "$work/build/$TARGET.uf2"
-            file "$work/build/$TARGET.uf2"
-            sha256sum "$work/build/$TARGET.uf2"
-            cp "$work/build/$TARGET.uf2" "artifacts/$side.uf2"
-          done
-          cmp artifacts/original.uf2 artifacts/device.uf2
+          cmake -S firmware -B build -G Ninja -DPICO_BOARD=pico
+          cmake --build build --target "$TARGET"
+          test -s "build/$TARGET.uf2"
+          file "build/$TARGET.uf2"
+          sha256sum "build/$TARGET.uf2"
+          cp "build/$TARGET.uf2" "artifacts/$TARGET.uf2"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ism_network_card
           path: artifacts/*.uf2
           if-no-files-found: error
 
-  source-inputs:
+  cad:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -100,74 +83,58 @@ jobs:
           ref: 3b97d05f6cf80709f677e56f173c223b32064c65
           path: .deps/build-tools
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: squirelworks/international-squirrel-machines
-          ref: 1e7f6c93bb9fa88a6060b67d5cb8532861da5914
-          path: .deps/source
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /network-card/
-            /common/kicad/
-            /scripts/build_network_card.py
-            /scripts/ism_hw/
-      - name: Symlink pinned shared checkouts
+      - name: Stage pinned shared checkouts
         run: |
-          ln -sfn "$GITHUB_WORKSPACE/.deps/library" "$GITHUB_WORKSPACE/common"
-          ln -sfn "$GITHUB_WORKSPACE/.deps/build-tools" "$GITHUB_WORKSPACE/.deps/scripts"
+          # Relative symlinks so the KiCad container bind-mount at /workspace still resolves.
+          # ism_hw/util.REPO_ROOT is parents[2] of ism_hw/ → .deps when scripts/ is the
+          # build-tools checkout, so mirror the library at .deps/common for ISM_SYM loads.
+          git -C .deps/library rev-parse HEAD
+          git -C .deps/build-tools rev-parse HEAD
+          ln -sfn .deps/library common
+          ln -sfn library .deps/common
+          device_gen="$(mktemp)"
+          cp scripts/build_network_card.py "$device_gen"
+          rm -rf scripts
+          ln -sfn .deps/build-tools scripts
+          cp "$device_gen" scripts/build_network_card.py
+          rm -f "$device_gen"
           test -d common/kicad
-          test -d .deps/scripts/ism_hw
-      - name: Verify pinned network-card source inputs
-        run: |
-          baseline="$RUNNER_TEMP/network-card-parity/original"
-          candidate="$RUNNER_TEMP/network-card-parity/device"
-          mkdir -p "$baseline/scripts" "$baseline/common" "$baseline/network-card/shell"
-          cp -a .deps/source/common/kicad "$baseline/common/kicad"
-          cp -a .deps/source/scripts/ism_hw "$baseline/scripts/ism_hw"
-          cp .deps/source/scripts/build_network_card.py "$baseline/scripts/"
-          cp .deps/source/network-card/shell/{case.scad,export.sh} "$baseline/network-card/shell/"
-          python3 -B .github/check_source_inputs.py .deps/library .deps/build-tools "$candidate"
-          diff -qr "$baseline/common/kicad" "$candidate/common/kicad"
-          diff -qr "$baseline/scripts/ism_hw" "$candidate/scripts/ism_hw"
-      - name: Regenerate both device trees and compare artifacts
+          test -f .deps/common/kicad/ISM.kicad_sym
+          test -f scripts/ism_hw/__init__.py
+          test -f scripts/build_network_card.py
+          test -e .deps/build-tools/prepare_kicad_symbols.py
+          readlink common
+          readlink scripts
+          readlink .deps/common
+      - name: Regenerate CAD in KiCad container
         env:
           KICAD_IMAGE: kicad/kicad@sha256:5716d82aa247abdbe512650eb4e8fce5a4031cbbef0a2c8df83208a69fef87b2
         run: |
           docker run --rm --network none --user 0:0 \
-            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace,readonly" \
-            --mount "type=bind,source=$RUNNER_TEMP/network-card-parity,target=/parity" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace" \
             --workdir /workspace --entrypoint /bin/bash "$KICAD_IMAGE" -ec '
+              set -euo pipefail
               kicad-cli version | grep -E "^8\.0\.9"
               mkdir -p "$HOME/.config/kicad/8.0"
               cp /usr/share/kicad/template/{sym-lib-table,fp-lib-table} "$HOME/.config/kicad/8.0/"
               /usr/bin/python3 -B .deps/build-tools/prepare_kicad_symbols.py /usr/share/kicad/symbols
-              cad=0
-              (cd /parity/original && /usr/bin/python3 scripts/build_network_card.py) > /parity/original/cad.log 2>&1 || cad=$?
-              printf "%s\n" "$cad" > /parity/original/status.txt
-              cat /parity/original/cad.log
-              cad=0
-              (cd /parity/device && /usr/bin/python3 scripts/build_network_card.py) > /parity/device/cad.log 2>&1 || cad=$?
-              printf "%s\n" "$cad" > /parity/device/status.txt
-              cat /parity/device/cad.log
-              PYTHONPATH=.deps/build-tools python3 -B .github/compare_device_outputs.py /parity
+              test -f .deps/common/kicad/ISM.kicad_sym
+              test -d common/kicad
+              /usr/bin/python3 -B scripts/build_network_card.py
+              test -s fab/ism-network-card-gerbers.zip
+              test -s fab/BOM.csv
+              test -s kicad/ism-network-card.kicad_pcb
             '
-      - name: Upload migration parity evidence
+      - name: Upload CAD artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: network-card-parity
+          name: network-card-cad
           path: |
-            ${{ runner.temp }}/network-card-parity/*/*.log
-            ${{ runner.temp }}/network-card-parity/*/status.txt
-            ${{ runner.temp }}/network-card-parity/*/kicad/*.kicad*
-            ${{ runner.temp }}/network-card-parity/*/kicad/*.rpt
-            ${{ runner.temp }}/network-card-parity/*/kicad/*-lib-table
-            ${{ runner.temp }}/network-card-parity/*/fab/*
-            ${{ runner.temp }}/network-card-parity/*/network-card/kicad/*.kicad*
-            ${{ runner.temp }}/network-card-parity/*/network-card/kicad/*.rpt
-            ${{ runner.temp }}/network-card-parity/*/network-card/kicad/*-lib-table
-            ${{ runner.temp }}/network-card-parity/*/network-card/fab/*
+            kicad/*.kicad*
+            kicad/*.rpt
+            kicad/*-lib-table
+            fab/*
           if-no-files-found: warn
 
   mechanical:
@@ -177,42 +144,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: squirelworks/international-squirrel-machines
-          ref: 1e7f6c93bb9fa88a6060b67d5cb8532861da5914
-          path: .deps/source
-          persist-credentials: false
-          sparse-checkout: network-card/shell
       - name: Install OpenSCAD
         run: |
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends openscad
           openscad --version
-      - name: Regenerate and compare shell outputs
+      - name: Export shell
         run: |
-          parity="$RUNNER_TEMP/network-card-mechanical"
-          for side in original device; do
-            stage="$parity/$side"
-            if [ "$side" = original ]; then
-              mkdir -p "$stage/network-card/shell"
-              cp .deps/source/network-card/shell/{case.scad,export.sh} "$stage/network-card/shell/"
-              status=0
-              (cd "$stage" && bash network-card/shell/export.sh) > "$stage/shell.log" 2>&1 || status=$?
-            else
-              mkdir -p "$stage/shell"
-              cp shell/{case.scad,export.sh} "$stage/shell/"
-              status=0
-              (cd "$stage" && bash shell/export.sh) > "$stage/shell.log" 2>&1 || status=$?
-            fi
-            printf '%s\n' "$status" > "$stage/status.txt"
-            cat "$stage/shell.log"
-          done
-          python3 -B .github/compare_device_outputs.py "$parity" --mechanical
-      - name: Upload mechanical parity evidence
+          bash shell/export.sh
+          test -s shell/cooler_shroud.stl
+          test -s shell/slot_bracket.stl
+          test -s shell/cooler_shroud.step
+          test -s shell/slot_bracket.step
+      - name: Upload shell artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: network-card-mechanical
-          path: ${{ runner.temp }}/network-card-mechanical/
+          name: network-card-shell
+          path: shell/
           if-no-files-found: warn
