@@ -4,7 +4,7 @@ SPI Ethernet NIC for the ISM motherboard `J_EXP` slot. Original International Sq
 
 Generate: `python3 scripts/build_network_card.py` — **ERC 0 / DRC 0**.
 
-Pin [ism-kicad-library](https://github.com/international-squirrel-machines/ism-kicad-library/tree/75ca79338607d014f96ca0aa0fdbeac130050ae1) and [ism-hardware-build-tools](https://github.com/international-squirrel-machines/ism-hardware-build-tools/tree/3b97d05f6cf80709f677e56f173c223b32064c65), then symlink the library as `common/` (and `.deps/common` when build-tools is mounted as `scripts/`). Overlay the device generator onto the build-tools `scripts/` tree. CI builds the local UF2, regenerates CAD with those pins, and exports the OpenSCAD shell — it does not check out or pin SW.
+Pin [ism-kicad-library](https://github.com/international-squirrel-machines/ism-kicad-library/tree/03ef1296e7b5082cb1ba091fed146666599f1cbb), [ism-hardware-build-tools](https://github.com/international-squirrel-machines/ism-hardware-build-tools/tree/c3c0c61636a2f96c0ee50e68ff98bfe933381b8f), and [ism-cad-verifier](https://github.com/international-squirrel-machines/ism-cad-verifier/tree/69b12c03051669784ef25d67d9bab177906ffdce), then symlink the library as `common/` (and `.deps/common` when build-tools is mounted as `scripts/`). Overlay the device generator onto the build-tools `scripts/` tree; CI also mounts the verifier as `tools/`. CI builds the local UF2, regenerates CAD with those pins, runs cad-verify / device-projects, and exports the OpenSCAD shell — it does not check out or pin SW.
 
 ## Layout
 
