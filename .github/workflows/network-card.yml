@@ -85,8 +85,9 @@ jobs:
           persist-credentials: false
       - name: Symlink pinned shared checkouts
         run: |
-          ln -sfn "$GITHUB_WORKSPACE/.deps/library" "$GITHUB_WORKSPACE/common"
-          ln -sfn "$GITHUB_WORKSPACE/.deps/build-tools/ism_hw" "$GITHUB_WORKSPACE/scripts/ism_hw"
+          # Relative targets so Docker bind-mount resolves inside /workspace.
+          ln -sfn .deps/library common
+          ln -sfn ../.deps/build-tools/ism_hw scripts/ism_hw
           test -d common/kicad
           test -d scripts/ism_hw
           test -e .deps/build-tools/prepare_kicad_symbols.py
@@ -104,6 +105,8 @@ jobs:
               mkdir -p "$HOME/.config/kicad/8.0"
               cp /usr/share/kicad/template/{sym-lib-table,fp-lib-table} "$HOME/.config/kicad/8.0/"
               /usr/bin/python3 -B .deps/build-tools/prepare_kicad_symbols.py /usr/share/kicad/symbols
+              test -d common/kicad
+              test -d scripts/ism_hw
               /usr/bin/python3 -B scripts/build_network_card.py
               test -s fab/ism-network-card-gerbers.zip
               test -s fab/BOM.csv
