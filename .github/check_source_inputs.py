@@ -57,16 +57,17 @@ with ZipFile("fab/ism-network-card-gerbers.zip") as archive:
             "unexpected fabrication archive member")
 print(f"Checked {len(footprints)} shared footprint reference(s), {len(symbol_names)} symbol reference(s), the generator syntax, and fabrication archive.")
 
-# Assemble a flat device tree with pinned checkout roots symlinked as common/
-# and scripts/. Keep the flat device generator beside a scripts/ism_hw symlink.
+# Assemble a self-contained flat tree for the KiCad container (separate /parity
+# mount). Workspace CI still symlinks the pinned checkout roots as common/ and
+# scripts helpers; this stage only copies what the generator needs to run.
 staged.mkdir(parents=True)
 shell = staged / "shell"
 shell.mkdir(parents=True)
 for name in ("case.scad", "export.sh"):
     shutil.copy2(Path("shell") / name, shell / name)
-(staged / "common").symlink_to(common.resolve())
+shutil.copytree(library, staged / "common/kicad")
 device_scripts = staged / "scripts"
 device_scripts.mkdir()
-(device_scripts / "ism_hw").symlink_to((scripts / "ism_hw").resolve())
+shutil.copytree(scripts / "ism_hw", device_scripts / "ism_hw")
 shutil.copy2(generator, device_scripts / "build_network_card.py")
 print("Assembled the device generator with its pinned sibling dependencies.")

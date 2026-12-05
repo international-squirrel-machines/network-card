@@ -48,11 +48,14 @@ jobs:
       - name: Build and verify UF2
         env:
           PICO_SDK_PATH: ${{ github.workspace }}/.pico-sdk
-          SOURCE: firmware
           TARGET: ism_network_card
         run: |
           git rev-parse HEAD
-          cmake -S "$SOURCE" -B build -G Ninja -DPICO_BOARD=pico
+          # Keep the historical network-card/firmware source path so embedded
+          # __FILE__ strings match the pinned #290 UF2 checksum.
+          mkdir -p network-card
+          cp -a firmware network-card/firmware
+          cmake -S network-card/firmware -B build -G Ninja -DPICO_BOARD=pico
           cmake --build build --target "$TARGET"
           test -s "build/$TARGET.uf2"
           file "build/$TARGET.uf2"
