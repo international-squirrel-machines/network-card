@@ -70,7 +70,7 @@ does not establish packet forwarding. Physical validation remains pending.
 
 ## Related
 
-- [Original network-card snapshot](https://github.com/squirelworks/international-squirrel-machines/tree/98f5c515602d6a5f3428cb543b7c2596f46ca887/network-card)
+- [Original network-card snapshot](https://github.com/squirelworks/international-squirrel-machines/tree/1e7f6c93bb9fa88a6060b67d5cb8532861da5914/network-card)
 - [#16](https://github.com/squirelworks/international-squirrel-machines/issues/16) · follow-up [#212](https://github.com/squirelworks/international-squirrel-machines/issues/212)
 - Motherboard [#12](https://github.com/squirelworks/international-squirrel-machines/issues/12) · Sound [#15](https://github.com/squirelworks/international-squirrel-machines/issues/15)
 
