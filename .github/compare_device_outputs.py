@@ -23,6 +23,8 @@ FILES = (
     "shell/slot_bracket.step",
 )
 UUID = re.compile(rb"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b")
+
+
 def fabrication(file, root):
     from kicad_gerber_geometry import geometry
 
@@ -67,6 +69,9 @@ def normalized(file, root):
                 return lines[0], lines[-1], sorted(facets)
         return data
     data = data.replace(b"\r\n", b"\n").replace(str(root).encode(), b"<device-root>")
+    # Lib tables differ only by nesting depth after the device flatten.
+    if file.name in {"sym-lib-table", "fp-lib-table"}:
+        data = data.replace(b"${KIPRJMOD}/../../common/", b"${KIPRJMOD}/../common/")
     if file.suffix == ".kicad_pcb":
         from kicad_pcb_order import canonical_board
 
@@ -83,6 +88,16 @@ def normalized(file, root):
     return data
 
 
+def locate(stage, name):
+    flat = stage / name
+    nested = stage / "network-card" / name
+    if flat.is_file():
+        return flat
+    if nested.is_file():
+        return nested
+    return flat
+
+
 def main(root, mechanical_only=False):
     old, new = root / "original", root / "device"
     success = True
@@ -94,7 +109,7 @@ def main(root, mechanical_only=False):
     for name in FILES:
         if mechanical_only != name.startswith("shell/"):
             continue
-        left, right = old / "network-card" / name, new / "network-card" / name
+        left, right = locate(old, name), locate(new, name)
         if not left.is_file() or not right.is_file():
             print(f"Missing output: {name} (original={left.is_file()}, device={right.is_file()})")
             success = False
